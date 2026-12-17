@@ -1,0 +1,62 @@
+name: Windows
+on:
+  push:
+    branches: [windows-test]
+permissions:
+  contents: read
+jobs:
+  screen:
+    name: Helpers and screen
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: FFmpeg and Zig
+        run: |
+          choco install ffmpeg -y --no-progress
+          Add-Content $env:GITHUB_PATH 'C:\ProgramData\chocolatey\lib\ffmpeg\tools\ffmpeg\bin'
+          python -m pip install ziglang==0.17.1
+      - run: npm ci
+      - run: npm run native:build
+      - run: npx tsc
+      - run: npx playwright test tests/native.spec.ts --workers=1
+      - if: ${{ !cancelled() }}
+        run: npx playwright test tests/studio.spec.ts tests/mashup.spec.ts --workers=1
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with: { name: screen-results, path: test-results, if-no-files-found: ignore, retention-days: 3 }
+  app:
+    name: Whole app
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: FFmpeg
+        run: |
+          choco install ffmpeg -y --no-progress
+          Add-Content $env:GITHUB_PATH 'C:\ProgramData\chocolatey\lib\ffmpeg\tools\ffmpeg\bin'
+      - name: Python for the processor
+        run: |
+          python -m venv media/desktop-env
+          $python = 'media/desktop-env/Scripts/python.exe'
+          & $python -m pip install --quiet torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          & $python -m pip install --quiet demucs==4.0.1 soundfile==0.13.1 librosa==0.10.2.post1 pedalboard==0.9.26 numba==0.68.1 numpy==2.3.5 pyinstaller==6.22.3 ziglang==0.17.1
+          & $python -c "from validate_gpu import ensure_checkpoint, CHECKPOINT; ensure_checkpoint(CHECKPOINT)"
+      - run: npm ci
+      - run: npm run native:build
+      - run: npm run desktop:processor
+      - run: npm run desktop:package
+      - run: npm run desktop:test-packaged
+      - if: ${{ !cancelled() }}
+        run: node scripts/studio-smoke.cjs --made media/pictures
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with: { name: pictures, path: media/pictures, if-no-files-found: ignore, retention-days: 3 }
